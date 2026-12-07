@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Marico AI Telecalling Agent</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+<header>
+  <div>
+    <h1>AI Telecalling Agent <span class="sub">General Trade · prototype</span></h1>
+  </div>
+  <div class="hdr-right">
+    <span id="modelTag" class="tag"></span>
+    <span class="tag warn">Simulated call · synthetic data</span>
+  </div>
+</header>
+
+<main>
+  <!-- LEFT: who to call -->
+  <section class="col left">
+    <h2>Call plan <small>(who · when · why)</small></h2>
+    <div class="plan-controls">
+      <input id="planFilter" placeholder="Filter by name / city / language" />
+    </div>
+    <div id="plan" class="plan"></div>
+    <details>
+      <summary>Excluded (Do-Not-Call / open complaint)</summary>
+      <div id="excluded" class="small"></div>
+    </details>
+  </section>
+
+  <!-- CENTER: the call -->
+  <section class="col center">
+    <div class="call-head">
+      <div>
+        <select id="retailerSelect"></select>
+        <label class="small"><input type="checkbox" id="overrideDnc" /> override DNC (demo)</label>
+      </div>
+      <div class="btns">
+        <button id="startBtn" class="primary">📞 Start call</button>
+        <button id="hangBtn" class="danger" disabled>Hang up</button>
+      </div>
+    </div>
+    <div class="status-bar">
+      <span id="callStatus" class="pill">Idle</span>
+      <span id="langPill" class="pill">Language: –</span>
+      <span id="idPill" class="pill">Identity: –</span>
+      <span id="outcomePill" class="pill">Outcome: –</span>
+    </div>
+
+    <div id="transcript" class="transcript"></div>
+
+    <div class="input-row">
+      <button id="micBtn" title="Speak (push to talk)" disabled>🎤</button>
+      <input id="textInput" placeholder="Speak with the mic, or type the retailer's reply…" disabled />
+      <button id="sendBtn" disabled>Send</button>
+    </div>
+    <div class="opts small">
+      <label><input type="checkbox" id="handsFree" checked /> Hands-free (auto-listen after agent speaks)</label>
+      <label><input type="checkbox" id="ttsOn" checked /> Agent voice</label>
+      <label>ASR confidence override <input type="number" id="confOverride" min="0" max="1" step="0.05" placeholder="auto" style="width:60px" /></label>
+    </div>
+    <details class="quick">
+      <summary>Test utterances (surprise scenarios)</summary>
+      <div id="quick" class="quick-btns"></div>
+    </details>
+  </section>
+
+  <!-- RIGHT: what the system captured -->
+  <section class="col right">
+    <h2>Live order</h2>
+    <div id="cart" class="card"></div>
+    <h2>Structured order record <small>(OMS payload)</small></h2>
+    <pre id="orderRecord" class="card json">No confirmed order yet.</pre>
+    <h2>CRM events</h2>
+    <div id="events" class="card small"></div>
+    <details open>
+      <summary><b>Agent reasoning trace</b> (tool calls)</summary>
+      <div id="trace" class="trace small"></div>
+    </details>
+    <details>
+      <summary><b>Retailer insights</b> (recommendation engine)</summary>
+      <div id="insights" class="small"></div>
+    </details>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
