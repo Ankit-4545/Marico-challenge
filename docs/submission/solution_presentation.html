@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI Telecalling Agent for General Trade: Solution Presentation</title>
+<link rel="stylesheet" href="slides.css">
+</head>
+<body>
+
+<!-- ============ 1. TITLE + SOLUTION OVERVIEW ============ -->
+<section class="slide title-slide">
+  <div class="kicker">Marico Build Challenge · Solution Presentation</div>
+  <h1>AI Telecalling Agent for General Trade Retailers</h1>
+  <p class="sub">An outbound voice agent that calls kirana retailers in their own language, recommends what they need from purchase history and live distributor stock, and turns the conversation into a confirmed, structured order for the distributor's OMS.</p>
+
+  <div class="body">
+    <div class="grid g4" style="margin-top:8px">
+      <div class="card stat"><div class="n">18</div><div class="l">deterministic tools the LLM calls: identity, catalog, stock, quantity, order, CRM</div></div>
+      <div class="card stat"><div class="n">12</div><div class="l">Indian languages wired to speech locales, with live mid-call language switching</div></div>
+      <div class="card stat"><div class="n">25</div><div class="l">automated end-to-end scenarios (CS01–CS19 + 6 surprise cases) against an LLM-simulated retailer</div></div>
+      <div class="card stat"><div class="n">0</div><div class="l">orders confirmed without a full read-back and the retailer's explicit "yes" (enforced in code)</div></div>
+    </div>
+
+    <div class="grid g2" style="margin-top:20px">
+      <div class="card">
+        <h3>What one call does</h3>
+        <ul>
+          <li>Greets in the preferred language, confirms shop and owner before any business talk</li>
+          <li>Opens with 2–3 SKUs that are due, quoting the last order ("12 pieces last time")</li>
+          <li>Understands colloquial quantities: <i>pandrah, ek darjan, 500 ml ke 15, 10 litre</i></li>
+          <li>Checks stock, offers one in-stock alternative, makes one relevant cross-sell</li>
+          <li>Reads the order back, gets a yes, writes the OMS record and reserves stock</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Exceptions handled on any turn</h3>
+        <p style="margin-bottom:6px">Busy → callback · complaint ticket · discount request → human · "talk to a person" · wrong party (reveals nothing) · do-not-call · out of stock · stock limit · box vs piece · ambiguous SKU · low speech confidence · competitor and demand insights</p>
+        <p class="small" style="color:#cfdcf5">Prototype: browser voice UI, REST API, terminal client, unit tests and scenario harness.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>github.com/Ankit-4545/Marico-challenge</span><span>1 / 5</span></div>
+</section>
+
+<!-- ============ 2. SOLUTION ARCHITECTURE ============ -->
+<section class="slide">
+  <div class="kicker">Solution architecture</div>
+  <h1>The LLM handles the conversation. Code handles the business rules.</h1>
+  <p class="sub">Gemini decides what to say and which tool to call. Every price, stock check, unit conversion and order state change runs in tested Python services.</p>
+
+  <div class="body" style="display:grid; grid-template-columns: 210px 34px 1fr 34px 220px; gap:0; align-items:stretch; margin-top:26px">
+    <!-- Browser -->
+    <div class="zone" style="display:flex; flex-direction:column; gap:10px; justify-content:center">
+      <span class="zl">Voice client</span>
+      <div class="box ext"><b>Retailer</b>speaks Hindi, Tamil, Hinglish…</div>
+      <div class="box core"><b>Speech-to-text</b>Web Speech API<br>hi-IN · ta-IN · en-IN… + confidence</div>
+      <div class="box core"><b>Text-to-speech</b>locale switches live</div>
+      <div class="box core"><b>Live panels</b>cart · OMS payload · CRM events · tool trace</div>
+    </div>
+    <div class="arrow">⇄</div>
+
+    <!-- Server -->
+    <div class="zone" style="display:flex; flex-direction:column; gap:10px">
+      <span class="zl">FastAPI server · app/server.py</span>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px">
+        <div class="box core"><b>CallSession</b>function-calling loop, identity gate, ASR-confidence gate, fail-safe human handover</div>
+        <div class="box ext"><b>Google Gemini API</b>gemini-3.5-flash (configurable)<br>cached static prompt + 18 tool schemas</div>
+      </div>
+      <div class="box core" style="background:#f7f9fc"><b>ToolExecutor: 18 tools</b>verify_identity · get_replenishment_suggestions · search_products · check_stock · interpret_quantity · set_order_item · read_back_order · confirm_order · switch_language · schedule_callback · log_complaint · escalate_to_human · set_do_not_call · …</div>
+      <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px">
+        <div class="box svc"><b>Catalog</b>aliases, Devanagari, pack sizes, ambiguity</div>
+        <div class="box svc"><b>Quantity</b>darjan, litre → packs, box = clarify</div>
+        <div class="box svc"><b>Recommender</b>replenish qty, cross-sell, substitutes</div>
+        <div class="box svc"><b>OrderManager</b>state machine, stock/MOQ validation</div>
+        <div class="box svc"><b>CallPlanner</b>who · when · why, windows, DNC</div>
+        <div class="box svc"><b>CRM log</b>callback, complaint, escalation, DNC</div>
+      </div>
+      <div class="box core"><b>DataStore</b>Excel → cleaned typed data · soft stock reservation on confirmation</div>
+    </div>
+    <div class="arrow">→</div>
+
+    <!-- Outputs -->
+    <div class="zone" style="display:flex; flex-direction:column; gap:10px; justify-content:center">
+      <span class="zl">Outputs</span>
+      <div class="box out"><b>orders/ORD-*.json</b>structured order record</div>
+      <div class="box out"><b>orders_oms_export.csv</b>DMS/OMS import layout</div>
+      <div class="box out"><b>events.jsonl</b>CRM events and market insights</div>
+      <div class="box out"><b>calls/CALL-*.json</b>transcript · tool trace · tokens</div>
+    </div>
+  </div>
+
+  <div class="grid g3" style="margin-top:14px; gap:14px">
+    <p class="small"><b>Order state machine:</b> DRAFT → READ_BACK → CONFIRMED. Any cart change after read-back sends it back to DRAFT.</p>
+    <p class="small"><b>Model cannot:</b> invent a price, exceed stock, add an out-of-stock SKU, skip the read-back or apply a discount.</p>
+    <p class="small"><b>Privacy:</b> purchase history stays locked until <code>verify_identity</code> succeeds, so a wrong party hears nothing.</p>
+  </div>
+  <div class="foot"><span>AI Telecalling Agent · Solution architecture</span><span>2 / 5</span></div>
+</section>
+
+<!-- ============ 3. CONVERSATION LOGIC & INTELLIGENCE ============ -->
+<section class="slide">
+  <div class="kicker">How the agent works on a call</div>
+  <h1>One conversational turn, and the logic behind it</h1>
+
+  <div class="body grid" style="grid-template-columns: 1.15fr 1fr; gap:24px">
+    <div>
+      <h2>A single turn: "500 ml ke 15 de dijiye"</h2>
+      <table>
+        <tr><th style="width:34px">#</th><th>Step</th><th>Component</th></tr>
+        <tr><td>1</td><td>Browser transcribes speech, sends text + ASR confidence</td><td>Web Speech API → <code>POST /utterance</code></td></tr>
+        <tr><td>2</td><td>Low confidence? Turn is tagged and the agent asks to repeat</td><td>CallSession</td></tr>
+        <tr><td>3</td><td>Gemini gets cached system prompt, history and tool schemas</td><td>Gemini API</td></tr>
+        <tr><td>4</td><td><code>search_products("Parachute 500 ml")</code> → P001, stock 134</td><td>Catalog + DataStore</td></tr>
+        <tr><td>5</td><td><code>set_order_item(P001, 15, piece)</code> → validated, cart v2</td><td>OrderManager</td></tr>
+        <tr><td>6</td><td>Spoken reply, locale, cart, events and trace returned</td><td>FastAPI → TTS</td></tr>
+      </table>
+
+      <h2 style="margin-top:18px">Call flow</h2>
+      <p style="font-size:13px">
+        <span class="pill">Greet + confirm identity</span>→
+        <span class="pill">Due SKUs with last-order qty</span>→
+        <span class="pill">Resolve SKU</span>→
+        <span class="pill">Check stock</span>→
+        <span class="pill">Clarify quantity</span>→
+        <span class="pill o">One cross-sell</span>→
+        <span class="pill">Read back every line + total</span>→
+        <span class="pill g">Explicit yes → confirm</span>
+      </p>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:12px">
+      <div class="card blue">
+        <h3>Recommendation engine · recommender.py</h3>
+        <ul>
+          <li><b>Replenishment:</b> due-ness from each SKU's reorder cycle, suggested quantity fitted to the cycle</li>
+          <li><b>Cross-sell:</b> peer penetration in the same segment and outlet type, plus pack trade-ups (200 ml → 500 ml)</li>
+          <li><b>Substitutes:</b> one in-stock alternative when a SKU is out</li>
+        </ul>
+      </div>
+      <div class="card orange">
+        <h3>Language and speech understanding</h3>
+        <ul>
+          <li>Starts in <code>Preferred_Language</code>, <code>switch_language</code> changes STT/TTS locale mid-call, cart kept</li>
+          <li>Number words, darjan, litre → packs, "same as last time"</li>
+          <li>"Box / peti / thoda zyada" and "small bottle" return <i>needs clarification</i>, never a guess</li>
+        </ul>
+      </div>
+      <div class="card green">
+        <h3>Who to call, and when · call_planner.py</h3>
+        <p>Priority score = 40% urgency (value of due SKUs) + 30% order value + 15% cross-sell opportunity + 15% serviceable stock. Respects calling windows, scheduled callbacks and do-not-call.</p>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>AI Telecalling Agent · Conversation logic</span><span>3 / 5</span></div>
+</section>
+
+<!-- ============ 4. TECHNOLOGY STACK ============ -->
+<section class="slide">
+  <div class="kicker">Technology stack</div>
+  <h1>What the prototype is built with, and its production counterpart</h1>
+
+  <div class="body">
+    <table>
+      <tr><th style="width:17%">Layer</th><th style="width:38%">Prototype (in this repository)</th><th>Production choice</th></tr>
+      <tr><td><b>Voice channel</b></td><td>Browser mic and speaker as a simulated phone line (<code>static/</code>)</td><td>TRAI/DLT-compliant cloud telephony, SIP trunks, media streamed over WebSocket</td></tr>
+      <tr><td><b>Speech-to-text</b></td><td>Web Speech API with per-utterance confidence, 12 Indian locales</td><td>Streaming Indic ASR (Google Chirp, Sarvam, AI4Bharat) tuned on SKU and kirana vocabulary</td></tr>
+      <tr><td><b>Text-to-speech</b></td><td>Web Speech synthesis, voice picked per locale with Hindi/English fallback</td><td>Streaming neural Indic TTS, one brand voice per language</td></tr>
+      <tr><td><b>Language model</b></td><td>Google Gemini (<code>gemini-3.5-flash</code>) through its OpenAI-compatible endpoint, <code>openai</code> SDK, function calling; timeout + retry, then human handover</td><td>Tiered routing: small model for routine turns, larger model for complaints and negotiation; prompt caching</td></tr>
+      <tr><td><b>Backend</b></td><td>Python 3.10+, FastAPI, Uvicorn, Pydantic</td><td>Stateless workers on autoscaled Kubernetes, Redis session state</td></tr>
+      <tr><td><b>Business logic</b></td><td>Pure-Python services: catalog, quantity, recommender, order manager, call planner, CRM</td><td>Same services behind APIs, plus forecasting and learned pitch policy</td></tr>
+      <tr><td><b>Data</b></td><td>pandas + openpyxl load <code>Marico_Synthetic_Data.xlsx</code> into typed, cleaned in-memory store</td><td>Live DMS stock, retailer master, pricing and scheme APIs</td></tr>
+      <tr><td><b>Outputs</b></td><td>Order JSON, OMS CSV, CRM events JSONL, call logs</td><td>Kafka event bus to DMS/OMS, CRM/SFA, analytics lake</td></tr>
+      <tr><td><b>Quality</b></td><td>pytest unit tests (catalog, quantity, orders, recommender); 25-scenario LLM-vs-LLM harness writing <code>scenario_report.md</code></td><td>Same harness grown to hundreds of personas and dialects, run on every prompt or model change</td></tr>
+    </table>
+    <p class="small" style="margin-top:12px">Configuration through <code>.env</code>: model, thinking effort, LLM timeout/retries, reply script (native or roman), ASR confidence threshold, DNC override.</p>
+  </div>
+  <div class="foot"><span>AI Telecalling Agent · Technology stack</span><span>4 / 5</span></div>
+</section>
+
+<!-- ============ 5. KEY INTEGRATIONS ============ -->
+<section class="slide">
+  <div class="kicker">Key integrations</div>
+  <h1>Data in, order out: how the agent plugs into Marico's systems</h1>
+
+  <div class="body grid" style="grid-template-columns: 1fr 1fr 1.25fr; gap:18px">
+    <div class="card orange">
+      <h3>Inputs (today: workbook sheets)</h3>
+      <ul>
+        <li><b>Retailer master:</b> shop, owner, city, segment, preferred language, calling window, DNC flag, distributor</li>
+        <li><b>Purchase history:</b> SKUs, quantities, reorder cycle</li>
+        <li><b>Distributor inventory:</b> stock per SKU, snapshot date</li>
+        <li><b>Product catalog:</b> brands, variants, pack sizes, billing price, MRP</li>
+      </ul>
+      <p class="small" style="margin-top:6px">The loader cleans the imperfect data: numbers stored as text, language conflicts across sheets, row-count mismatches.</p>
+    </div>
+
+    <div class="card blue">
+      <h3>Services and APIs</h3>
+      <ul>
+        <li><b>Google Gemini API:</b> conversation and tool selection</li>
+        <li><b>Browser speech:</b> STT and TTS per locale</li>
+        <li><b>REST API:</b><br>
+          <code>GET /api/call-plan</code><br>
+          <code>GET /api/retailers/{id}/insights</code><br>
+          <code>POST /api/calls</code><br>
+          <code>POST /api/calls/{id}/utterance</code><br>
+          <code>POST /api/calls/{id}/hangup</code><br>
+          <code>GET /api/orders</code> · <code>/api/events</code></li>
+      </ul>
+    </div>
+
+    <div class="card green">
+      <h3>Outputs for downstream systems</h3>
+      <p style="margin-bottom:6px"><b>Order record (OMS payload)</b>, <code>source: AI_TELECALL</code></p>
+<pre style="font-family:'SF Mono',Menlo,monospace; font-size:11px; line-height:1.35; background:#fff; border:1px solid #bfe3cc; border-radius:6px; padding:8px; white-space:pre-wrap">{"order_id": "ORD-20261207-3F9A1C",
+ "retailer_id": "R003", "distributor_id": "D001",
+ "lines": [{"sku_id": "P001", "pack_size": "500 ml",
+   "quantity_units": 15, "unit_price_inr": 176.0,
+   "line_source": "replenishment_suggestion"}],
+ "total_value_inr": 2640.0, "discount_applied_inr": 0,
+ "confirmation_status": "CONFIRMED_BY_RETAILER",
+ "confirmation_utterance": "haan confirm kar dijiye",
+ "edit_history": [...]}</pre>
+      <ul style="margin-top:6px">
+        <li><b>OMS CSV</b> one row per line for DMS import</li>
+        <li><b>CRM events:</b> callbacks, complaints, escalations, DNC, competitor insights</li>
+        <li><b>Call logs:</b> transcript, tool trace, outcome, token use</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px; padding:10px 16px">
+    <p style="font-size:13px"><b>Production mapping:</b> workbook → DMS/SFA retailer master and live stock API · JSON/CSV → POST to DMS/OMS with idempotency keys · events.jsonl → CRM/SFA tasks and tickets · browser → telephony provider. &nbsp; <b>Run it:</b> <code>uvicorn app.server:app --port 8000</code>, then open <code>localhost:8000</code> in Chrome.</p>
+  </div>
+  <div class="foot"><span>github.com/Ankit-4545/Marico-challenge</span><span>5 / 5</span></div>
+</section>
+
+</body>
+</html>

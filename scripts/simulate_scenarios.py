@@ -4,7 +4,7 @@ For every Call_Scenario in the workbook (CS01-CS19) and the six live "surprise"
 scenarios, this script:
   1. picks a suitable retailer from the data (e.g. one whose distributor is out of
      stock on a SKU they buy),
-  2. lets a second Claude instance role-play that retailer with a scenario brief,
+  2. lets a second Gemini instance role-play that retailer with a scenario brief,
   3. runs the real agent end-to-end (same code path as the voice UI),
   4. grades the call with deterministic pass/fail checks on the resulting state
      (orders, CRM events, tool trace) and writes outputs/scenario_report.{json,md}.
@@ -20,10 +20,10 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-import anthropic
+import openai
 
 from app import config
-from app.agent.session import CallSession
+from app.agent.session import CallSession, get_client
 from app.crm import CRM
 from app.data_store import DataStore, get_store
 
@@ -280,17 +280,17 @@ def build_specs(store: DataStore) -> list[Spec]:
 
 
 # ------------------------------------------------------------------ simulation
-def retailer_reply(client: anthropic.Anthropic, spec: Spec, convo: list[dict]) -> str:
+def retailer_reply(client: openai.OpenAI, spec: Spec, convo: list[dict]) -> str:
     system = (spec.persona + f"\n\nYou are on a phone call. Reply with ONLY what you say next. When the call is "
               f"clearly over (agent said goodbye) reply exactly {HANGUP}.")
-    resp = client.messages.create(
-        model=config.SIM_MODEL, max_tokens=2000, system=system, messages=convo,
-        output_config={"effort": "low"},
+    resp = client.chat.completions.create(
+        model=config.SIM_MODEL, max_tokens=500,
+        messages=[{"role": "system", "content": system}] + convo,
     )
-    return "".join(b.text for b in resp.content if b.type == "text").strip() or HANGUP
+    return (resp.choices[0].message.content or "").strip() or HANGUP
 
 
-def run_spec(store: DataStore, crm: CRM, client: anthropic.Anthropic, spec: Spec) -> dict:
+def run_spec(store: DataStore, crm: CRM, client: openai.OpenAI, spec: Spec) -> dict:
     r = store.retailer(spec.retailer_id)
     s = CallSession(store, crm, r)
     st = s.start()
@@ -321,7 +321,7 @@ def run_spec(store: DataStore, crm: CRM, client: anthropic.Anthropic, spec: Spec
 
 def main(argv: list[str]) -> None:
     store, crm = get_store(), CRM()
-    client = anthropic.Anthropic()
+    client = get_client()  # Gemini via its OpenAI-compatible endpoint (GEMINI_API_KEY)
     specs = build_specs(store)
     if argv:
         wanted = {a.upper() for a in argv}

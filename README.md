@@ -12,6 +12,71 @@ A working prototype of an outbound AI sales agent that calls a General Trade ret
 | E. Future roadmap | [docs/04_ROADMAP.md](docs/04_ROADMAP.md) |
 | Demo guide | [docs/05_DEMO_GUIDE.md](docs/05_DEMO_GUIDE.md) |
 
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+    R(["Retailer"])
+
+    subgraph B["Browser - simulated phone line"]
+        STT["Speech-to-text<br/>Web Speech API<br/>hi-IN · ta-IN · te-IN · en-IN ..."]
+        TTS["Text-to-speech<br/>locale switches live"]
+        UI["Live panels<br/>cart · OMS payload · CRM events · tool trace"]
+    end
+
+    subgraph S["FastAPI server - app/server.py"]
+        API["REST API<br/>/api/calls · /api/call-plan"]
+        subgraph A["Agent - app/agent"]
+            CS["CallSession<br/>tool-use loop · fail-safe"]
+            TE["ToolExecutor<br/>18 tools · identity gate"]
+        end
+        subgraph D["Deterministic business services"]
+            CAT["Catalog<br/>SKU resolution · ambiguity"]
+            QTY["Quantity<br/>darjan · litre · box = clarify"]
+            REC["Recommender<br/>replenish · cross-sell"]
+            ORD["OrderManager<br/>state machine · validation"]
+            PLN["CallPlanner<br/>who · when · why"]
+            CRM["CRM log<br/>callback · complaint · DNC"]
+        end
+        DS[("DataStore<br/>cleaned data<br/>stock reservation")]
+    end
+
+    LLM{{"Google Gemini API<br/>gemini-3.5-flash"}}
+    XL[/"Marico_Synthetic_Data.xlsx"/]
+
+    subgraph O["outputs/"]
+        O1["orders/ORD-*.json<br/>structured order"]
+        O2["orders_oms_export.csv<br/>DMS/OMS import"]
+        O3["events.jsonl<br/>CRM events"]
+        O4["calls/CALL-*.json<br/>transcript · trace"]
+    end
+
+    R -- "speech" --> STT
+    STT -- "text + ASR confidence" --> API
+    API -- "reply + locale" --> TTS
+    TTS -- "voice" --> R
+    API --> UI
+    API <--> CS
+    CS <-->|prompt + tools, tool calls| LLM
+    CS --> TE
+    TE --> CAT & QTY & REC & ORD & CRM
+    PLN --> API
+    XL --> DS
+    CAT & REC & ORD & PLN --> DS
+    ORD --> O1 & O2
+    CRM --> O3
+    CS --> O4
+
+    classDef ext fill:#fff4e0,stroke:#f5a623,color:#333
+    classDef svc fill:#e8f0ff,stroke:#0b3d91,color:#0b2a66
+    classDef out fill:#eaf7ee,stroke:#2e9e5b,color:#1d4d30
+    class R,LLM,XL ext
+    class CAT,QTY,REC,ORD,PLN,CRM svc
+    class O1,O2,O3,O4 out
+```
+
+More diagrams are in [docs/01_ARCHITECTURE.md](docs/01_ARCHITECTURE.md): one conversational turn, the call flow, the order state machine and the production architecture for 5 lakh calls a day. To view them all in a browser (for presenting or printing), open [docs/architecture_diagrams.html](docs/architecture_diagrams.html).
+
 ## Setup
 
 Requires Python 3.10+ and Chrome or Edge (for browser speech recognition and synthesis).
@@ -22,9 +87,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # adjust if needed
 
-# Claude credentials, either:
-ant auth login                  # browser sign-in (Claude Console account), or
-export ANTHROPIC_API_KEY=sk-ant-...
+# Google Gemini API key: put it in .env, or
+export GEMINI_API_KEY=...
 ```
 
 The workbook `Marico_Synthetic_Data.xlsx` is read from the project root (`DATA_PATH` in `.env`).
@@ -72,7 +136,7 @@ app/
   agent/
     prompts.py         system prompt (static cached block + per-call context)
     tools.py           18 tools the LLM can call, all deterministic
-    session.py         call session + Claude tool-use loop + fail-safe
+    session.py         call session + Gemini function-calling loop + fail-safe
   server.py            FastAPI endpoints + static UI
 static/                browser voice client (Web Speech API STT/TTS)
 cli.py                 terminal client
@@ -84,12 +148,15 @@ docs/                  deliverables B–E + demo guide
 ## Configuration (`.env`)
 | Variable | Default | Notes |
 |---|---|---|
-| `AGENT_MODEL` | `claude-opus-5-5` | Any Claude model id |
-| `AGENT_EFFORT` | `low` | `low` keeps voice turns fast; `medium`/`high` for more deliberate reasoning |
+| `GEMINI_API_KEY` | none | Your Google Gemini API key (required; `GOOGLE_API_KEY` also accepted) |
+| `AGENT_MODEL` | `gemini-3.5-flash` | Any Gemini model with function calling, e.g. `gemini-3.5-flash-lite`, `gemini-3.1-pro-preview` |
+| `AGENT_REASONING_EFFORT` | empty | Gemini thinking budget: `low`/`medium`/`high`. Empty = model default |
+| `LLM_TIMEOUT_S` / `LLM_MAX_RETRIES` | `30` / `1` | Per-request LLM timeout and retries before the human-handover fallback |
+| `SIM_MODEL` | `gemini-3.5-flash-lite` | Model that role-plays retailers in the scenario tests |
+| `GEMINI_BASE_URL` | Gemini's OpenAI-compatible URL | Override only if you proxy the Gemini API |
 | `REPLY_SCRIPT` | `native` | `native` (Devanagari/Tamil script, best for TTS) or `roman` (Hinglish-style text) |
 | `ALLOW_DNC_OVERRIDE` | `false` | Do-Not-Call retailers (e.g. R001) are blocked unless this is true **and** "override" is ticked |
 | `ASR_CONFIDENCE_THRESHOLD` | `0.55` | Below this, the agent asks the retailer to repeat |
-| `USE_REFUSAL_FALLBACK` | `true` | Server-side refusal fallback (beta). Set `false` if your SDK version rejects the `fallbacks` argument |
 
 ## Notes and assumptions
 * Calls are simulated in the browser; no real outbound calls are made. Contact IDs are synthetic.

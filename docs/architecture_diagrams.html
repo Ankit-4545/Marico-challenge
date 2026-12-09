@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI Telecalling Agent - Architecture Diagrams</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #1d2430; }
+  header { background: #0b3d91; color: #fff; padding: 18px 28px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 4px 0 0; opacity: .85; }
+  nav { padding: 10px 28px; background: #fff; border-bottom: 1px solid #e3e7ee; font-size: 14px; }
+  nav a { margin-right: 16px; color: #0b3d91; text-decoration: none; }
+  section { background: #fff; margin: 18px 28px; padding: 18px 22px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); page-break-inside: avoid; }
+  h2 { margin: 0 0 4px; font-size: 18px; color: #0b3d91; }
+  section > p { margin: 0 0 12px; color: #555; }
+  pre.mermaid { background: none; text-align: center; }
+  @media print { body { background: #fff; } nav { display: none; } section { box-shadow: none; border: 1px solid #ddd; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI-Powered General Trade Telecalling Agent: Architecture</h1>
+  <p>Prototype built on synthetic data · diagrams generated from the same source as docs/01_ARCHITECTURE.md</p>
+</header>
+<nav><a href="#s1">Prototype architecture</a><a href="#s2">One conversational turn, end to end</a><a href="#s3">Call flow (conversation logic)</a><a href="#s4">Order state machine</a><a href="#s5">Production architecture: 5 lakh calls a day</a><a href="#s6">Scale-up phases</a></nav>
+<section id="s1"><h2>1. Prototype architecture</h2><p>The LLM handles the conversation. Deterministic services, called as tools, enforce every business rule.</p><pre class="mermaid">
+flowchart LR
+    R([&quot;Retailer&quot;])
+
+    subgraph B[&quot;Browser - simulated phone line&quot;]
+        STT[&quot;Speech-to-text&lt;br/&gt;Web Speech API&lt;br/&gt;hi-IN · ta-IN · te-IN · en-IN ...&quot;]
+        TTS[&quot;Text-to-speech&lt;br/&gt;locale switches live&quot;]
+        UI[&quot;Live panels&lt;br/&gt;cart · OMS payload · CRM events · tool trace&quot;]
+    end
+
+    subgraph S[&quot;FastAPI server - app/server.py&quot;]
+        API[&quot;REST API&lt;br/&gt;/api/calls · /api/call-plan&quot;]
+        subgraph A[&quot;Agent - app/agent&quot;]
+            CS[&quot;CallSession&lt;br/&gt;tool-use loop · fail-safe&quot;]
+            TE[&quot;ToolExecutor&lt;br/&gt;18 tools · identity gate&quot;]
+        end
+        subgraph D[&quot;Deterministic business services&quot;]
+            CAT[&quot;Catalog&lt;br/&gt;SKU resolution · ambiguity&quot;]
+            QTY[&quot;Quantity&lt;br/&gt;darjan · litre · box = clarify&quot;]
+            REC[&quot;Recommender&lt;br/&gt;replenish · cross-sell&quot;]
+            ORD[&quot;OrderManager&lt;br/&gt;state machine · validation&quot;]
+            PLN[&quot;CallPlanner&lt;br/&gt;who · when · why&quot;]
+            CRM[&quot;CRM log&lt;br/&gt;callback · complaint · DNC&quot;]
+        end
+        DS[(&quot;DataStore&lt;br/&gt;cleaned data&lt;br/&gt;stock reservation&quot;)]
+    end
+
+    LLM{{&quot;Google Gemini API&lt;br/&gt;gemini-3.5-flash&quot;}}
+    XL[/&quot;Marico_Synthetic_Data.xlsx&quot;/]
+
+    subgraph O[&quot;outputs/&quot;]
+        O1[&quot;orders/ORD-*.json&lt;br/&gt;structured order&quot;]
+        O2[&quot;orders_oms_export.csv&lt;br/&gt;DMS/OMS import&quot;]
+        O3[&quot;events.jsonl&lt;br/&gt;CRM events&quot;]
+        O4[&quot;calls/CALL-*.json&lt;br/&gt;transcript · trace&quot;]
+    end
+
+    R -- &quot;speech&quot; --&gt; STT
+    STT -- &quot;text + ASR confidence&quot; --&gt; API
+    API -- &quot;reply + locale&quot; --&gt; TTS
+    TTS -- &quot;voice&quot; --&gt; R
+    API --&gt; UI
+    API &lt;--&gt; CS
+    CS &lt;--&gt;|prompt + tools, tool calls| LLM
+    CS --&gt; TE
+    TE --&gt; CAT &amp; QTY &amp; REC &amp; ORD &amp; CRM
+    PLN --&gt; API
+    XL --&gt; DS
+    CAT &amp; REC &amp; ORD &amp; PLN --&gt; DS
+    ORD --&gt; O1 &amp; O2
+    CRM --&gt; O3
+    CS --&gt; O4
+
+    classDef ext fill:#fff4e0,stroke:#f5a623,color:#333
+    classDef svc fill:#e8f0ff,stroke:#0b3d91,color:#0b2a66
+    classDef out fill:#eaf7ee,stroke:#2e9e5b,color:#1d4d30
+    class R,LLM,XL ext
+    class CAT,QTY,REC,ORD,PLN,CRM svc
+    class O1,O2,O3,O4 out
+</pre></section>
+<section id="s2"><h2>2. One conversational turn, end to end</h2><p>What happens between the retailer speaking and the agent replying.</p><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor R as Retailer
+    participant B as Browser STT / TTS
+    participant S as FastAPI + CallSession
+    participant C as Gemini
+    participant T as Tools and services
+    R-&gt;&gt;B: &quot;500 ml ke 15 de dijiye&quot;
+    B-&gt;&gt;S: POST /utterance (text, asr_confidence)
+    Note over S: If confidence is low, the turn is tagged and the agent asks to repeat
+    S-&gt;&gt;C: cached system prompt + history + 18 tool schemas
+    C-&gt;&gt;S: tool_call search_products &quot;Parachute 500 ml&quot;
+    S-&gt;&gt;T: Catalog.search
+    T--&gt;&gt;S: resolved P001 · stock 134
+    S-&gt;&gt;C: tool message (result)
+    C-&gt;&gt;S: tool_call set_order_item P001, 15, piece
+    S-&gt;&gt;T: OrderManager.set_line - validate stock, MOQ, units
+    T--&gt;&gt;S: ok · cart version 2
+    S-&gt;&gt;C: tool message (result)
+    C--&gt;&gt;S: spoken reply text
+    S--&gt;&gt;B: reply, locale, cart, events, tool trace
+    B-&gt;&gt;R: speaks reply in current language
+</pre></section>
+<section id="s3"><h2>3. Call flow (conversation logic)</h2><p>How the agent moves through a call, including every exception path.</p><pre class="mermaid">
+flowchart TD
+    A([&quot;Call connected&quot;]) --&gt; B[&quot;Greet in preferred language&lt;br/&gt;confirm shop and owner&lt;br/&gt;no product talk yet&quot;]
+    B --&gt; C{&quot;Right retailer?&quot;}
+    C -- &quot;wrong party&quot; --&gt; W[&quot;Apologise, reveal nothing&quot;] --&gt; Z1([&quot;end_call: wrong_party&quot;])
+    C -- &quot;busy&quot; --&gt; CB[&quot;schedule_callback&quot;] --&gt; Z2([&quot;end_call: callback_scheduled&quot;])
+    C -- &quot;yes&quot; --&gt; P[&quot;verify_identity&lt;br/&gt;load profile + replenishment suggestions&quot;]
+    P --&gt; OP[&quot;Open with 2-3 due SKUs&lt;br/&gt;quote last order, suggest quantity&quot;]
+    OP --&gt; L[&quot;Retailer names product and quantity&quot;]
+    L --&gt; S{&quot;SKU clear?&quot;}
+    S -- &quot;ambiguous&quot; --&gt; S1[&quot;Ask which pack size&quot;] --&gt; L
+    S -- &quot;resolved&quot; --&gt; K{&quot;In stock?&quot;}
+    K -- &quot;out of stock&quot; --&gt; K1[&quot;Say unavailable&lt;br/&gt;offer one in-stock alternative&quot;] --&gt; L
+    K -- &quot;short&quot; --&gt; K2[&quot;State available quantity&lt;br/&gt;offer that + follow-up&quot;] --&gt; L
+    K -- &quot;yes&quot; --&gt; Q{&quot;Quantity clear?&quot;}
+    Q -- &quot;box / vague / low ASR&quot; --&gt; Q1[&quot;Ask exact pieces or repeat&quot;] --&gt; L
+    Q -- &quot;yes&quot; --&gt; AD[&quot;set_order_item&lt;br/&gt;latest quantity wins&quot;]
+    AD --&gt; M{&quot;More items?&quot;}
+    M -- &quot;yes&quot; --&gt; L
+    M -- &quot;no&quot; --&gt; X{&quot;Cross-sell allowed?&lt;br/&gt;none pitched yet, no complaint&quot;}
+    X -- &quot;yes&quot; --&gt; X1[&quot;One relevant pitch&lt;br/&gt;accept a no&quot;] --&gt; RB
+    X -- &quot;no&quot; --&gt; RB[&quot;read_back_order&lt;br/&gt;read every line + total&quot;]
+    RB --&gt; Y{&quot;Explicit yes?&quot;}
+    Y -- &quot;changes something&quot; --&gt; L
+    Y -- &quot;declines&quot; --&gt; Z4([&quot;end_call: declined&quot;])
+    Y -- &quot;yes&quot; --&gt; CF[&quot;confirm_order&lt;br/&gt;reserve stock · write OMS record&quot;] --&gt; Z3([&quot;Thank + end_call: order_placed&quot;])
+
+    subgraph ANY[&quot;Handled at any turn&quot;]
+        direction LR
+        E1[&quot;Complaint&lt;br/&gt;log_complaint&quot;]
+        E2[&quot;Human or discount request&lt;br/&gt;escalate_to_human&quot;]
+        E3[&quot;Do not call&lt;br/&gt;set_do_not_call&quot;]
+        E4[&quot;Competitor or demand info&lt;br/&gt;log_market_insight&quot;]
+        E5[&quot;Language switch&lt;br/&gt;switch_language&quot;]
+    end
+
+    classDef stop fill:#eaf7ee,stroke:#2e9e5b,color:#1d4d30
+    classDef warn fill:#fdecea,stroke:#c0392b,color:#5a1d16
+    class Z1,Z2,Z3,Z4 stop
+    class E1,E2,E3,E4,E5 warn
+</pre></section>
+<section id="s4"><h2>4. Order state machine</h2><p>An order can only be confirmed after the current cart was read back and the retailer said yes.</p><pre class="mermaid">
+stateDiagram-v2
+    [*] --&gt; DRAFT
+    DRAFT --&gt; DRAFT : set_order_item / remove_order_item (validated - stock, MOQ, units)
+    DRAFT --&gt; READ_BACK : read_back_order (stock re-validated)
+    READ_BACK --&gt; DRAFT : any cart change invalidates the read-back
+    READ_BACK --&gt; CONFIRMED : confirm_order + retailer&#x27;s explicit yes
+    DRAFT --&gt; CANCELLED : call ends unconfirmed
+    READ_BACK --&gt; CANCELLED : call ends unconfirmed
+    CONFIRMED --&gt; [*] : stock reserved, order JSON + OMS CSV written
+    CANCELLED --&gt; [*]
+</pre></section>
+<section id="s5"><h2>5. Production architecture: 5 lakh calls a day</h2><p>Peak of about 5,000-6,000 concurrent calls in the 17:00-19:00 window.</p><pre class="mermaid">
+flowchart LR
+    R([&quot;Retailer phone&quot;])
+
+    subgraph PLAN[&quot;Planning&quot;]
+        SCH[&quot;Campaign scheduler&lt;br/&gt;due-ness · window · DNC · callbacks&quot;]
+    end
+
+    subgraph VOICE[&quot;Voice edge&quot;]
+        DIAL[&quot;Dialer + telephony&lt;br/&gt;SIP trunks · multi-carrier · DLT&quot;]
+        MG[&quot;Media gateway&lt;br/&gt;WebSocket audio&quot;]
+        ASR[&quot;Streaming Indic ASR&quot;]
+        TTS[&quot;Streaming Indic TTS&quot;]
+    end
+
+    subgraph CORE[&quot;Conversation core - autoscaled K8s&quot;]
+        CW[&quot;Conversation workers&lt;br/&gt;stateless&quot;]
+        RED[(&quot;Redis&lt;br/&gt;session state&quot;)]
+        LLMG[&quot;LLM gateway&lt;br/&gt;caching · rate-limit pools · fallbacks&quot;]
+        SM[&quot;Small model&lt;br/&gt;routine turns&quot;]
+        LM[&quot;Large model&lt;br/&gt;complaints · negotiation · low confidence&quot;]
+    end
+
+    subgraph BIZ[&quot;Business services&quot;]
+        CAT[&quot;Catalog&quot;]
+        STK[&quot;Live stock API&quot;]
+        PRC[&quot;Pricing / schemes&quot;]
+        RECO[&quot;Recommender&quot;]
+    end
+
+    BUS[[&quot;Kafka event bus&quot;]]
+
+    subgraph SYS[&quot;Enterprise systems&quot;]
+        DMS[&quot;DMS / OMS&lt;br/&gt;orders&quot;]
+        CRMS[&quot;CRM / SFA&lt;br/&gt;tasks · escalations&quot;]
+        LAKE[&quot;Analytics lake&quot;]
+        SUP[&quot;Supervisor console&lt;br/&gt;monitor · takeover&quot;]
+    end
+
+    SCH --&gt; DIAL
+    DIAL &lt;--&gt; R
+    DIAL &lt;--&gt; MG
+    MG --&gt; ASR --&gt; CW
+    CW --&gt; TTS --&gt; MG
+    CW &lt;--&gt; RED
+    CW &lt;--&gt; LLMG
+    LLMG --&gt; SM &amp; LM
+    CW &lt;--&gt; CAT &amp; STK &amp; PRC &amp; RECO
+    CW --&gt; BUS
+    BUS --&gt; DMS &amp; CRMS &amp; LAKE
+    LAKE -.-&gt;|outcomes feed back| SCH &amp; RECO
+    SUP -.-&gt;|whisper / takeover| CW
+
+    classDef ext fill:#fff4e0,stroke:#f5a623,color:#333
+    classDef sys fill:#eaf7ee,stroke:#2e9e5b,color:#1d4d30
+    class R ext
+    class DMS,CRMS,LAKE,SUP sys
+</pre></section>
+<section id="s6"><h2>6. Scale-up phases</h2><p>From a one-distributor pilot to national coverage.</p><pre class="mermaid">
+flowchart LR
+    P0[&quot;Phase 0 - Pilot&lt;br/&gt;1 distributor · 2 cities&lt;br/&gt;500 retailers/day&quot;]
+    P1[&quot;Phase 1 - Regional&lt;br/&gt;10 distributors&lt;br/&gt;20k/day&quot;]
+    P2[&quot;Phase 2 - Multi-state&lt;br/&gt;100k/day&quot;]
+    P3[&quot;Phase 3 - National&lt;br/&gt;5 lakh/day&quot;]
+    P0 --&gt;|&quot;telephony · live DMS stock · 100% QA&quot;| P1
+    P1 --&gt;|&quot;streaming ASR/TTS · latency under 1.2 s · supervisor console&quot;| P2
+    P2 --&gt;|&quot;model tiering · Redis/Kafka · carrier redundancy&quot;| P3
+    classDef ph fill:#e8f0ff,stroke:#0b3d91,color:#0b2a66
+    class P0,P1,P2,P3 ph
+</pre></section>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "default", securityLevel: "strict",
+                        flowchart: { htmlLabels: true, curve: "basis" } });
+</script>
+</body>
+</html>

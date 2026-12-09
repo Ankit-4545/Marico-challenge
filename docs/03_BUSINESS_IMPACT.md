@@ -34,12 +34,12 @@ The biggest gain is **reach and timing**: contacting every outlet when they are 
 |---|---|
 | Telephony (outbound, India) | ₹1.0–1.5 |
 | Streaming ASR + TTS (Indic) | ₹1.0–2.0 |
-| LLM: prototype default (largest model, cached prompt) | ≈ ₹12–16 |
+| LLM: prototype default (gpt-4.1, cached prompt prefix) | ≈ ₹12–16 |
 | LLM: production tiered routing (small model for most turns) | ≈ ₹1–3 |
 | **Total per call (production)** | **≈ ₹3–6.5** |
 | **Cost per order** at 45% conversion | **≈ ₹7–15** |
 
-For comparison, a human telecaller at about ₹25,000/month fully loaded, making 70 connected calls a day at 35% conversion, costs **about ₹45–50 per order**. The prototype runs the largest model for quality. Production economics depend on model tiering (Architecture §3).
+For comparison, a human telecaller at about ₹25,000/month fully loaded, making 70 connected calls a day at 35% conversion, costs **about ₹45–50 per order**. The prototype runs a full-size model (gpt-4.1) for quality. Production economics depend on model tiering (Architecture §3).
 
 ## 4. Benefits beyond the order
 * **Distributor:** cleaner order flow (structured payload), fewer wrong-quantity disputes, stock-aware demand.

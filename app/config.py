@@ -16,11 +16,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_PATH = Path(os.getenv("DATA_PATH", BASE_DIR / "Marico_Synthetic_Data.xlsx"))
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", BASE_DIR / "outputs"))
 
-AGENT_MODEL = os.getenv("AGENT_MODEL", "claude-opus-5-5")
-AGENT_EFFORT = os.getenv("AGENT_EFFORT", "low")
-SIM_MODEL = os.getenv("SIM_MODEL", "claude-opus-5-5")
-# Server-side refusal fallback (beta) on supported models; set false if your SDK/platform lacks it
-USE_REFUSAL_FALLBACK = os.getenv("USE_REFUSAL_FALLBACK", "true").lower() in {"1", "true", "yes"}
+# Google Gemini models, called through Gemini's OpenAI-compatible endpoint.
+# Credentials come from GEMINI_API_KEY (or GOOGLE_API_KEY).
+GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+GEMINI_BASE_URL = os.getenv(
+    "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"
+).strip()
+AGENT_MODEL = os.getenv("AGENT_MODEL", "gemini-3.5-flash")
+SIM_MODEL = os.getenv("SIM_MODEL", "gemini-3.5-flash-lite")
+# Gemini thinking budget: low|medium|high. Empty = the model's default.
+AGENT_REASONING_EFFORT = os.getenv("AGENT_REASONING_EFFORT", "").strip().lower()
+# Per-request timeout and retries for the LLM API (keep short for voice)
+LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "30"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "1"))
 
 REPLY_SCRIPT = os.getenv("REPLY_SCRIPT", "native").lower()  # native | roman
 ALLOW_DNC_OVERRIDE = os.getenv("ALLOW_DNC_OVERRIDE", "false").lower() in {"1", "true", "yes"}

@@ -3,7 +3,7 @@
   python cli.py plan                 # ranked call plan (who / when / why)
   python cli.py insights R003        # recommendation engine output for a retailer
   python cli.py call R003            # text-mode call: you play the retailer
-  python cli.py call R003 --model claude-sonnet-5-5
+  python cli.py call R003 --model gemini-3.1-pro-preview
 
 During a text call:  type the retailer's reply.  Special inputs:
   /silence          retailer says nothing
@@ -48,6 +48,18 @@ def cmd_insights(args):
     }, indent=2, ensure_ascii=False, default=str))
 
 
+def _print_trace(kind: str, info: dict) -> None:
+    """Live progress for --trace: every LLM round trip and tool call as it happens."""
+    if kind == "llm_request":
+        print(f"   … asking {info['model']}", flush=True)
+    elif kind == "llm_response":
+        print(f"   ✓ reply in {info['latency_s']}s (finish={info['finish_reason']}, "
+              f"tool_calls={info['tool_calls']})", flush=True)
+    elif kind == "tool":
+        print(f"   · {info['tool']}({json.dumps(info['input'], ensure_ascii=False)})"
+              f"{' ERROR' if info['is_error'] else ''}", flush=True)
+
+
 def cmd_call(args):
     store, crm = get_store(), CRM()
     r = store.retailer(args.retailer_id)
@@ -55,6 +67,8 @@ def cmd_call(args):
         sys.exit(f"{r.name} is flagged Do-Not-Call. Use --override-dnc for a demo.")
     s = CallSession(store, crm, r, model=args.model)
     print(f"--- {s.call_id}: calling {r.name} ({r.city}) in {s.language} using {s.model} ---\n")
+    if args.trace:
+        s.on_event = _print_trace
     st = s.start()
     print(f"AGENT [{st['language']}]: {st['reply']}\n")
     while not s.ended:
@@ -75,11 +89,6 @@ def cmd_call(args):
         if text.startswith("/lowconf "):
             text, conf = text[len("/lowconf "):], 0.3
         st = s.respond(text, conf)
-        if args.trace:
-            for t in s.tool_trace:
-                if t["turn"] == s.turn_count:
-                    print(f"   · {t['tool']}({json.dumps(t['input'], ensure_ascii=False)})"
-                          f"{' ERROR' if t['is_error'] else ''}")
         print(f"\nAGENT [{st['language']}]: {st['reply']}\n")
     print(f"--- call ended: outcome={s.outcome} ---")
     if s.orders.draft.order_record:
@@ -96,7 +105,7 @@ def main():
     p = sub.add_parser("insights"); p.add_argument("retailer_id"); p.set_defaults(fn=cmd_insights)
     p = sub.add_parser("call"); p.add_argument("retailer_id")
     p.add_argument("--model", default=None); p.add_argument("--override-dnc", action="store_true")
-    p.add_argument("--trace", action="store_true", help="print tool calls each turn")
+    p.add_argument("--trace", action="store_true", help="print each LLM request and tool call live")
     p.set_defaults(fn=cmd_call)
     args = ap.parse_args()
     args.fn(args)

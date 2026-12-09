@@ -205,6 +205,15 @@ TOOLS: list[dict] = [
     },
 ]
 
+# Same tools in OpenAI Chat Completions "function calling" format
+OPENAI_TOOLS: list[dict] = [
+    {
+        "type": "function",
+        "function": {"name": t["name"], "description": t.get("description", ""), "parameters": t["input_schema"]},
+    }
+    for t in TOOLS
+]
+
 LOCKED_UNTIL_VERIFIED = {"get_retailer_profile", "get_replenishment_suggestions", "get_cross_sell_suggestion"}
 
 

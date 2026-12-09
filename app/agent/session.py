@@ -1,8 +1,9 @@
-"""A single outbound call: state + the Claude tool-use loop.
+"""A single outbound call: state + the Google Gemini tool-calling loop.
 
-Uses the Anthropic Messages API with a manual tool loop (we host the loop so
-that order state, guardrails and logging stay in our process and latency stays
-predictable for voice).
+Uses Gemini through its OpenAI-compatible Chat Completions endpoint (so the
+`openai` SDK is the client) with function calling and a manual tool
+loop (we host the loop so that order state, guardrails and logging stay in our
+process and latency stays predictable for voice).
 """
 from __future__ import annotations
 
@@ -12,9 +13,9 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
-import anthropic
+import openai
 
 from .. import config
 from ..catalog import Catalog
@@ -23,25 +24,40 @@ from ..data_store import DataStore, Retailer
 from ..order_manager import OrderManager
 from ..recommender import Recommender
 from .prompts import STATIC_PROMPT, call_context
-from .tools import TOOLS, ToolExecutor
+from .tools import OPENAI_TOOLS, ToolExecutor
 
 log = logging.getLogger("marico.agent")
 
-# Models that accept the server-side refusal fallback parameter
-_FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5")
-
-_client: Optional[anthropic.Anthropic] = None
+_client: Optional[openai.OpenAI] = None
 
 
-def get_client() -> anthropic.Anthropic:
+def get_client() -> openai.OpenAI:
+    """OpenAI SDK client pointed at Gemini's OpenAI-compatible endpoint."""
     global _client
     if _client is None:
-        # Credentials: ANTHROPIC_API_KEY or an `ant auth login` profile. Short timeout for voice.
-        _client = anthropic.Anthropic(timeout=60.0, max_retries=2)
+        if not config.GEMINI_API_KEY:
+            raise RuntimeError("GEMINI_API_KEY is not set (put it in .env or export it)")
+        # Short timeout for voice.
+        _client = openai.OpenAI(api_key=config.GEMINI_API_KEY, base_url=config.GEMINI_BASE_URL,
+                                timeout=config.LLM_TIMEOUT_S, max_retries=config.LLM_MAX_RETRIES)
     return _client
 
 
-CALL_CONNECTED = "[CALL CONNECTED - the retailer has picked up the phone and said 'Hello?'. Open the call.]"
+def _tool_call_dict(tc) -> dict:
+    """Assistant tool call for the history, keeping Gemini's thought signature.
+
+    Gemini 3 models return `extra_content.google.thought_signature` on tool calls and
+    reject the next request (400) if it is not sent back unchanged.
+    """
+    d: dict[str, Any] = {"id": tc.id, "type": "function",
+                         "function": {"name": tc.function.name, "arguments": tc.function.arguments or "{}"}}
+    extra = getattr(tc, "extra_content", None) or (getattr(tc, "model_extra", None) or {}).get("extra_content")
+    if extra:
+        d["extra_content"] = extra
+    return d
+
+
+CALL_CONNECTED ="[CALL CONNECTED - the retailer has picked up the phone and said 'Hello?'. Open the call.]"
 FALLBACK_LINE = {
     "Hindi": "माफ़ कीजिए, लाइन में थोड़ी दिक्कत है। हमारे सेल्स प्रतिनिधि आपको जल्दी कॉल करेंगे। धन्यवाद!",
     "English": "Sorry, I'm having trouble on the line. Our sales representative will call you back shortly. Thank you!",
@@ -71,9 +87,11 @@ class CallSession:
         self.messages: list[dict] = []  # API conversation (append-only)
         self.transcript: list[dict] = []  # human-readable
         self.tool_trace: list[dict] = []
-        self.usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_prompt_tokens": 0}
         self.lock = threading.Lock()
         self.executor = ToolExecutor(self)
+        # Optional live progress hook (CLI --trace): on_event(kind, info_dict)
+        self.on_event: Optional[Callable[[str, dict], None]] = None
 
     # --------------------------------------------------------------- helpers
     @property
@@ -87,34 +105,31 @@ class CallSession:
         return any(e["event_type"] == event_type for e in self.crm.for_call(self.call_id))
 
     def _system(self) -> list[dict]:
-        return [
-            {"type": "text", "text": STATIC_PROMPT, "cache_control": {"type": "ephemeral"}},
-            {"type": "text", "text": call_context(self.retailer, self.retailer.language)},
-        ]
+        # One system message (Gemini takes a single system instruction). The static prompt comes
+        # first so Gemini's implicit prefix caching can reuse it across calls.
+        return [{"role": "system",
+                 "content": STATIC_PROMPT + "\n\n" + call_context(self.retailer, self.retailer.language)}]
 
     def _create(self):
-        client = get_client()
         kwargs: dict[str, Any] = dict(
             model=self.model,
-            max_tokens=16000,
-            system=self._system(),
-            tools=TOOLS,
-            messages=self.messages,
-            output_config={"effort": config.AGENT_EFFORT},
+            messages=self._system() + self.messages,
+            tools=OPENAI_TOOLS,
+            tool_choice="auto",
+            max_tokens=4000,
         )
-        if config.USE_REFUSAL_FALLBACK and self.model.startswith(_FALLBACK_MODELS):
-            # Server-side refusal fallback: a declined turn is re-run on a fallback model
-            return client.beta.messages.create(
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs
-            )
-        return client.messages.create(**kwargs)
+        if config.AGENT_REASONING_EFFORT:
+            kwargs["reasoning_effort"] = config.AGENT_REASONING_EFFORT
+        return get_client().chat.completions.create(**kwargs)
 
     def _track_usage(self, resp) -> None:
         u = getattr(resp, "usage", None)
         if not u:
             return
-        for k in self.usage:
-            self.usage[k] += getattr(u, k, 0) or 0
+        self.usage["prompt_tokens"] += u.prompt_tokens or 0
+        self.usage["completion_tokens"] += u.completion_tokens or 0
+        details = getattr(u, "prompt_tokens_details", None)
+        self.usage["cached_prompt_tokens"] += (getattr(details, "cached_tokens", 0) or 0) if details else 0
 
     # --------------------------------------------------------------- the loop
     def _run_agent(self) -> str:
@@ -122,44 +137,64 @@ class CallSession:
         spoken_parts: list[str] = []
         for _ in range(config.MAX_TOOL_ROUNDS_PER_TURN):
             t0 = time.time()
+            self._emit("llm_request", model=self.model)
             try:
                 resp = self._create()
-            except anthropic.RateLimitError as e:
+            except openai.RateLimitError as e:
                 log.warning("rate limited: %s", e)
                 return self._fallback_and_escalate("LLM rate limited")
-            except anthropic.APIStatusError as e:
-                log.error("API error %s: %s", e.status_code, e)
+            except openai.APIStatusError as e:
+                # Include the response body: Gemini explains 404s there (e.g. unknown/retired model)
+                log.error("API error %s (model=%s): %s", e.status_code, self.model,
+                          getattr(e, "body", None) or getattr(e.response, "text", "") or e)
                 return self._fallback_and_escalate(f"LLM API error {e.status_code}")
-            except anthropic.APIConnectionError as e:
+            except openai.APIConnectionError as e:
                 log.error("connection error: %s", e)
                 return self._fallback_and_escalate("LLM connection error")
             self._track_usage(resp)
             latency = round(time.time() - t0, 2)
 
-            if resp.stop_reason == "refusal":
+            choice = resp.choices[0]
+            msg = choice.message
+            if getattr(msg, "refusal", None) or choice.finish_reason == "content_filter":
                 return self._fallback_and_escalate("model declined the turn")
 
-            # Append the full content (incl. thinking blocks) unchanged - history stays append-only
-            self.messages.append({"role": "assistant", "content": resp.content})
-            texts = [b.text for b in resp.content if getattr(b, "type", "") == "text" and b.text.strip()]
-            spoken_parts.extend(texts)
-            tool_uses = [b for b in resp.content if getattr(b, "type", "") == "tool_use"]
+            tool_calls = [tc for tc in (msg.tool_calls or []) if getattr(tc, "type", "function") == "function"]
+            self._emit("llm_response", latency_s=latency, finish_reason=choice.finish_reason,
+                       tool_calls=len(tool_calls))
 
-            if not tool_uses:
+            # Append the assistant message (text + tool calls) - history stays append-only
+            # (content None rather than "" alongside tool calls: Gemini rejects empty text parts)
+            assistant_msg: dict[str, Any] = {"role": "assistant",
+                                             "content": msg.content or (None if tool_calls else "")}
+            if tool_calls:
+                assistant_msg["tool_calls"] = [_tool_call_dict(tc) for tc in tool_calls]
+            self.messages.append(assistant_msg)
+            if msg.content and msg.content.strip():
+                spoken_parts.append(msg.content.strip())
+
+            if not tool_calls:
                 break
 
-            results = []
-            for tu in tool_uses:
-                args = tu.input if isinstance(tu.input, dict) else {}
-                out, is_err = self.executor.run(tu.name, args)
+            # Every tool call must get its own "tool" message answering its id
+            for tc in tool_calls:
+                name = tc.function.name
+                try:
+                    args = json.loads(tc.function.arguments or "{}")
+                    if not isinstance(args, dict):
+                        args = {}
+                    out, is_err = self.executor.run(name, args)
+                except json.JSONDecodeError:
+                    args = {}
+                    out, is_err = json.dumps({"error": "invalid_arguments",
+                                              "message": "Tool arguments were not valid JSON; call again."}), True
                 self.tool_trace.append({
-                    "turn": self.turn_count, "tool": tu.name, "input": args,
+                    "turn": self.turn_count, "tool": name, "input": args,
                     "output": json.loads(out), "is_error": is_err, "llm_latency_s": latency,
                 })
-                results.append({"type": "tool_result", "tool_use_id": tu.id, "content": out, "is_error": is_err})
-            # All results for one assistant turn go back in a single user message
-            self.messages.append({"role": "user", "content": results})
-            if resp.stop_reason == "max_tokens":
+                self.messages.append({"role": "tool", "tool_call_id": tc.id, "content": out})
+                self._emit("tool", tool=name, input=args, is_error=is_err)
+            if choice.finish_reason == "length":
                 break
         else:
             log.warning("tool round limit hit on %s", self.call_id)
@@ -168,6 +203,13 @@ class CallSession:
         if not reply:
             reply = "जी, एक सेकंड..." if self.language == "Hindi" else "Sorry, one moment please."
         return reply
+
+    def _emit(self, kind: str, **info) -> None:
+        if self.on_event:
+            try:
+                self.on_event(kind, info)
+            except Exception:  # noqa: BLE001 - tracing must never break a call
+                log.exception("on_event hook failed")
 
     def _fallback_and_escalate(self, reason: str) -> str:
         """Fail safe: never leave the retailer hanging; hand over to a human."""
